@@ -1,0 +1,72 @@
+name: Build Unsigned iOS IPA
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Print build environment
+        run: |
+          sw_vers
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned iOS app (arm64)
+        run: |
+          xcodebuild \
+            -project PhysicsLab.xcodeproj \
+            -scheme PhysicsLab \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            clean build
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/PhysicsLab.app"
+          test -d "$APP_PATH"
+          rm -rf build/Payload PhysicsLab-unsigned.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          cd build
+          zip -r -y ../PhysicsLab-unsigned.ipa Payload
+          cd ..
+          ls -lh PhysicsLab-unsigned.ipa
+
+      - name: Upload IPA as Actions Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhysicsLab-unsigned-ipa
+          path: PhysicsLab-unsigned.ipa
+          retention-days: 30
+
+      - name: Publish GitHub Release with direct IPA download
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" PhysicsLab-unsigned.ipa \
+            --title "粒子实验室 PhysicsLab ($TAG)" \
+            --notes "双模式物理实验沙盒：元素炼金沙盒（14种化学反应 + 真机倾斜重力）+ 多体引力黑洞模拟（弹弓发射 + 星系碰撞）。未签名 arm64 IPA，适配 iOS 17+ / iOS 27.0。"
